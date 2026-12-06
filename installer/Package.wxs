@@ -1,0 +1,45 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!-- The UpgradeCode never changes: it's how a newer MSI finds and replaces the installed one -->
+  <Package Name="Shell Icon Overlay Identifier Sorter"
+           Manufacturer="Lars Pehrsson"
+           Version="$(Version)"
+           UpgradeCode="8AB89382-9060-4907-8BE1-E88F9BEB1693"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/larspehrsson/ShellIconOverlayIdentifiers" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ShellIconOverlayIdentifierSorter">
+        <!-- The exe and the fallback icon folders -->
+        <Files Include="$(PublishDir)**">
+          <Exclude Files="$(PublishDir)**\*.pdb" />
+        </Files>
+
+        <!-- Tells the app it was installed by this MSI, so it updates by running the newer MSI (see Updater.cs) -->
+        <Component Id="InstallMarker">
+          <RegistryValue Root="HKLM" Key="Software\ShellIconOverlayIdentifierSorter"
+                         Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut">
+        <Shortcut Id="AppShortcut"
+                  Name="Shell Icon Overlay Identifier Sorter"
+                  Description="Sort the shell icon overlays Windows shows"
+                  Target="[INSTALLFOLDER]ShellIconOverlayIdentifierSorter.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <!-- Windows Installer wants a shortcut's key path under HKCU (ICE38/ICE43), even in a per-machine package -->
+        <RegistryValue Root="HKCU" Key="Software\ShellIconOverlayIdentifierSorter"
+                       Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+  </Package>
+</Wix>

@@ -48,6 +48,7 @@ jobs:
           v="$VERSION_PREFIX.$GITHUB_RUN_NUMBER"
           echo "APP_VERSION=$v" >> "$GITHUB_ENV"
           echo "ZIP_NAME=$ZIP_PREFIX-$v-win-x64.zip" >> "$GITHUB_ENV"
+          echo "MSI_NAME=$ZIP_PREFIX-$v-x64.msi" >> "$GITHUB_ENV"
           # Only builds published to the latest release update themselves: pull requests and
           # branches don't, and so never replace a copy with something unreleased.
           if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/master" ]; then
@@ -63,23 +64,32 @@ jobs:
           rm -f publish/*.pdb
           ls -R publish
 
+      # The installer (installer/): the same files into Program Files, with a Start menu shortcut.
+      - name: MSI
+        run: |
+          dotnet build installer/Installer.wixproj -c Release -o msi \
+            -p:Version="$APP_VERSION" -p:PublishDir="$GITHUB_WORKSPACE/publish/"
+          mv msi/ShellIconOverlayIdentifierSorter.msi "$MSI_NAME"
+
       - name: Zip
         shell: pwsh
         run: |
           Compress-Archive -Path publish/* -DestinationPath $env:ZIP_NAME
-          $hash = (Get-FileHash $env:ZIP_NAME -Algorithm SHA256).Hash
-          "ZIP_SHA256=$hash" >> $env:GITHUB_ENV
+          "ZIP_SHA256=$((Get-FileHash $env:ZIP_NAME -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
+          "MSI_SHA256=$((Get-FileHash $env:MSI_NAME -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         # The release below is what's for downloading: don't let this service stop it.
         continue-on-error: true
         with:
           name: ${{ env.ZIP_PREFIX }}-${{ env.APP_VERSION }}
-          path: publish/
+          path: |
+            ${{ env.ZIP_NAME }}
+            ${{ env.MSI_NAME }}
 
-      # The "latest" release: the zip (named by version) and latest.json, which the app reads to
-      # update itself. The zip goes up first and latest.json after, so latest.json never names a
-      # file that isn't there yet; the zips of earlier builds are removed last.
+      # The "latest" release: the MSI and zip (named by version) and latest.json, which the app reads
+      # to update itself. They go up first and latest.json after, so latest.json never names a file
+      # that isn't there yet; the files of earlier builds are removed last.
       - name: Publish to the latest release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         env:
@@ -89,14 +99,16 @@ jobs:
           gh release view latest >/dev/null 2>&1 \
             || gh release create latest --latest --target "$GITHUB_SHA" --title "Latest build" --notes "Creating…"
 
-          gh release upload latest "$ZIP_NAME" --clobber
+          gh release upload latest "$MSI_NAME" "$ZIP_NAME" --clobber
 
           cat > latest.json <<EOF
           {
             "version": "$APP_VERSION",
             "commit": "${GITHUB_SHA:0:7}",
             "url": "$base/$ZIP_NAME",
-            "sha256": "$ZIP_SHA256"
+            "sha256": "$ZIP_SHA256",
+            "msi": "$base/$MSI_NAME",
+            "msi_sha256": "$MSI_SHA256"
           }
           EOF
           cat latest.json
@@ -104,8 +116,8 @@ jobs:
 
           for a in $(gh release view latest --json assets --jq '.assets[].name'); do
             case "$a" in
-              "$ZIP_NAME" | latest.json) ;;
-              *.zip) gh release delete-asset latest "$a" --yes ;;
+              "$ZIP_NAME" | "$MSI_NAME" | latest.json) ;;
+              *.zip | *.msi) gh release delete-asset latest "$a" --yes ;;
             esac
           done
 
@@ -114,8 +126,10 @@ jobs:
           {
             echo "Version $APP_VERSION, built from ${GITHUB_SHA:0:7}."
             echo
-            echo "Download **$ZIP_NAME**, unzip it anywhere and run \`ShellIconOverlayIdentifierSorter.exe\` as administrator."
-            echo "It checks for updates itself when it starts. Not code-signed, so SmartScreen may ask once."
+            echo "- **$MSI_NAME**: installs it in Program Files with a Start menu shortcut."
+            echo "- **$ZIP_NAME**: no install; unzip it anywhere and run \`ShellIconOverlayIdentifierSorter.exe\`."
+            echo
+            echo "Either way it checks for updates itself when it starts. Not code-signed, so SmartScreen may ask once."
             if [ -n "$prev" ] && [ "$prev" != "$GITHUB_SHA" ]; then
               echo
               echo "### Changes"

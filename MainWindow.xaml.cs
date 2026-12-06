@@ -58,6 +58,11 @@ namespace ShellIconOverlayIdentifierSorter
         public string dll { get; set; }
 
         /// <summary>
+        ///     The handler's DLL is missing or not registered: the entry does nothing but take a slot
+        /// </summary>
+        public bool orphan { get; set; }
+
+        /// <summary>
         ///     How many spaces of indentation is necessary to achieve the right sort order
         /// </summary>
         public int indent { get; set; }
@@ -114,6 +119,9 @@ namespace ShellIconOverlayIdentifierSorter
                     MessageBoxImage.Error);
                 saveButton.IsEnabled = false;
                 deleteDuplicatesButton.IsEnabled = false;
+                deleteSelectedButton.IsEnabled = false;
+                deleteOrphansButton.IsEnabled = false;
+                deleteMenuItem.IsEnabled = false;
             }
 
             RefreshList();
@@ -169,18 +177,7 @@ namespace ShellIconOverlayIdentifierSorter
                 using (var sub = key.OpenSubKey(v))
                     keyValue = sub?.GetValue(null) as string;
 
-                // Try to find the DLL file providing the icon
-                string inprocValue = null;
-                if (!string.IsNullOrEmpty(keyValue))
-                    try
-                    {
-                        using var inproc = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + keyValue + @"\InProcServer32");
-                        inprocValue = inproc?.GetValue(null) as string;
-                    }
-                    catch
-                    {
-                        // ignored
-                    }
+                var (dllPath, orphan) = FindDll(keyValue, RegistryView.Registry64);
 
                 var overlay = new overlay
                 {
@@ -191,7 +188,8 @@ namespace ShellIconOverlayIdentifierSorter
                     // fallback for handlers that don't say (e.g. TortoiseOverlays' unused slots)
                     icon = OverlayIconExtractor.Get(keyValue)
                            ?? _iconList.FirstOrDefault(c => string.Equals(c.name, v.Trim(), StringComparison.OrdinalIgnoreCase))?.image,
-                    dll = inprocValue ?? ""
+                    dll = orphan ? "(missing) " + (dllPath ?? "no DLL registered") : dllPath,
+                    orphan = orphan
                 };
 
                 _overlayList.Add(overlay);
@@ -388,6 +386,193 @@ namespace ShellIconOverlayIdentifierSorter
                 using var t = target.CreateSubKey(name);
                 CopyKey(s, t);
             }
+        }
+
+        /// <summary>
+        ///     The DLL registered for a handler's CLSID, and whether it's an orphan (no DLL registered, or the file is gone).
+        ///     A bare file name (searched for on the path) counts as present.
+        /// </summary>
+        private static (string path, bool orphan) FindDll(string clsid, RegistryView view)
+        {
+            if (string.IsNullOrWhiteSpace(clsid)) return (null, true);
+            try
+            {
+                using var classes = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, view);
+                using var inproc = classes.OpenSubKey(@"CLSID\" + clsid.Trim() + @"\InProcServer32");
+                var path = inproc?.GetValue(null) as string;
+                if (string.IsNullOrWhiteSpace(path)) return (null, true);
+
+                var file = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+                if (!Path.IsPathRooted(file)) return (path, false);
+                return (path, !File.Exists(file));
+            }
+            catch
+            {
+                return (null, false); // can't tell: don't call it an orphan
+            }
+        }
+
+        private void ListView_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Delete && deleteSelectedButton.IsEnabled)
+                DeleteSelected_Click(sender, e);
+        }
+
+        /// <summary>
+        ///     Deletes the selected overlays, from both the 64-bit and the WOW6432Node key
+        /// </summary>
+        private void DeleteSelected_Click(object sender, RoutedEventArgs e)
+        {
+            var names = listView.SelectedItems.Cast<overlay>().Select(o => o.name).ToList();
+            if (names.Count == 0)
+            {
+                MessageBox.Show(this, "Select the overlays to delete first.", "Delete", MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            if (!ConfirmDelete(names)) return;
+
+            var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            DeleteWhere((root, name, clsid) => set.Contains(name));
+        }
+
+        /// <summary>
+        ///     Deletes every overlay whose handler DLL is missing or not registered. Each key is checked against its own
+        ///     view of the registry: the WOW6432Node entries against the 32-bit registrations.
+        /// </summary>
+        private void DeleteOrphans_Click(object sender, RoutedEventArgs e)
+        {
+            var orphans = new List<string>();
+            foreach (var root in new[] { rootKey, rootKey2 })
+                ForEachEntry(root, (name, clsid) =>
+                {
+                    if (FindDll(clsid, ViewOf(root)).orphan)
+                        orphans.Add(name + (root == rootKey2 ? " (WOW6432Node)" : ""));
+                });
+
+            if (orphans.Count == 0)
+            {
+                MessageBox.Show(this, "Every overlay has its DLL.", "Delete orphans", MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            if (!ConfirmDelete(orphans)) return;
+
+            DeleteWhere((root, name, clsid) => FindDll(clsid, ViewOf(root)).orphan);
+        }
+
+        private static RegistryView ViewOf(string root) =>
+            root == rootKey2 ? RegistryView.Registry32 : RegistryView.Registry64;
+
+        private bool ConfirmDelete(IList<string> names)
+        {
+            return MessageBox.Show(this,
+                "Delete these overlays from the registry?\n\n" + string.Join("\n", names) +
+                "\n\nA backup (.reg file) is saved first, so they can be restored by double-clicking it.",
+                "Delete overlays", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        }
+
+        private static void ForEachEntry(string root, Action<string, string> action)
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(root);
+            if (key == null) return;
+            foreach (var v in key.GetSubKeyNames())
+            {
+                using var sub = key.OpenSubKey(v);
+                action(v.Trim(), sub?.GetValue(null) as string);
+            }
+        }
+
+        /// <summary>
+        ///     Backs up both keys, then deletes the entries <paramref name="match" /> picks (root, name, clsid)
+        /// </summary>
+        private void DeleteWhere(Func<string, string, string, bool> match)
+        {
+            string backup;
+            try
+            {
+                backup = Backup();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Couldn't save a backup, so nothing was deleted:\n" + ex.Message, "Delete",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            var failed = new List<string>();
+            foreach (var root in new[] { rootKey, rootKey2 })
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(root, true);
+                if (key == null) continue;
+                foreach (var v in key.GetSubKeyNames())
+                {
+                    string clsid;
+                    using (var sub = key.OpenSubKey(v))
+                        clsid = sub?.GetValue(null) as string;
+                    if (!match(root, v.Trim(), clsid)) continue;
+                    try
+                    {
+                        key.DeleteSubKeyTree(v);
+                    }
+                    catch
+                    {
+                        failed.Add(v.Trim() + (root == rootKey2 ? " (WOW6432Node)" : ""));
+                    }
+                }
+            }
+
+            RefreshList();
+
+            var message = "Backup saved to:\n" + backup;
+            if (failed.Count > 0)
+                message += "\n\nThese couldn't be deleted (probably write protected):\n" + string.Join("\n", failed);
+            MessageBox.Show(this, message, "Delete overlays", MessageBoxButton.OK,
+                failed.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+
+            if (failed.Count < 1) RestartExplorer();
+        }
+
+        /// <summary>
+        ///     Exports both overlay keys to one .reg file in %LOCALAPPDATA%\ShellIconOverlayIdentifierSorter\Backups
+        /// </summary>
+        private static string Backup()
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ShellIconOverlayIdentifierSorter", "Backups");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"ShellIconOverlayIdentifiers-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.reg");
+
+            var parts = new List<string>();
+            foreach (var root in new[] { rootKey, rootKey2 })
+            {
+                var temp = Path.GetTempFileName();
+                try
+                {
+                    var psi = new ProcessStartInfo("reg.exe") { UseShellExecute = false, CreateNoWindow = true };
+                    foreach (var arg in new[] { "export", @"HKLM\" + root, temp, "/y", "/reg:64" })
+                        psi.ArgumentList.Add(arg);
+                    using var p = Process.Start(psi)!;
+                    p.WaitForExit();
+                    if (p.ExitCode != 0) continue; // the key isn't there
+                    parts.Add(File.ReadAllText(temp));
+                }
+                finally
+                {
+                    File.Delete(temp);
+                }
+            }
+
+            if (parts.Count == 0) throw new InvalidOperationException("reg.exe exported nothing");
+
+            // One file: the header once, then both keys
+            const string header = "Windows Registry Editor Version 5.00";
+            var body = parts.Select(t => t.Replace(header, "").Trim());
+            File.WriteAllText(file, header + "\r\n\r\n" + string.Join("\r\n\r\n", body) + "\r\n",
+                System.Text.Encoding.Unicode);
+            return file;
         }
 
         private static bool HasDuplicates(string root)

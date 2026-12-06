@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -27,6 +27,33 @@ namespace ShellIconOverlayIdentifierSorter
             public string commit { get; set; }
             public string url { get; set; }
             public string sha256 { get; set; }
+            public string msi { get; set; }
+            public string msi_sha256 { get; set; }
+        }
+
+        /// <summary>
+        ///     Installed by the MSI (installer/Package.wxs writes its folder here): update by running the newer MSI,
+        ///     so Windows' list of installed apps stays right. A copy unzipped elsewhere updates itself from the zip.
+        /// </summary>
+        private static bool InstalledByMsi
+        {
+            get
+            {
+                try
+                {
+                    using var key = Microsoft.Win32.RegistryKey
+                        .OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)
+                        .OpenSubKey(@"Software\ShellIconOverlayIdentifierSorter");
+                    var dir = key?.GetValue("InstallDir") as string;
+                    return !string.IsNullOrEmpty(dir) &&
+                           string.Equals(Path.GetFullPath(dir).TrimEnd('\\'), Path.GetFullPath(AppDir).TrimEnd('\\'),
+                               StringComparison.OrdinalIgnoreCase);
+                }
+                catch
+                {
+                    return false;
+                }
+            }
         }
 
         private static string UpdateUrl =>
@@ -92,7 +119,10 @@ namespace ShellIconOverlayIdentifierSorter
 
             try
             {
-                await InstallAsync(latest);
+                if (InstalledByMsi && !string.IsNullOrEmpty(latest.msi))
+                    await InstallMsiAsync(latest);
+                else
+                    await InstallAsync(latest);
             }
             catch (Exception ex)
             {
@@ -103,28 +133,59 @@ namespace ShellIconOverlayIdentifierSorter
             }
         }
 
-        private static async Task InstallAsync(LatestInfo latest)
+        private static string NewTempDir()
         {
             var temp = Path.Combine(Path.GetTempPath(), "ShellIconOverlayIdentifierSorter-update");
             if (Directory.Exists(temp)) Directory.Delete(temp, true);
             Directory.CreateDirectory(temp);
-            var zip = Path.Combine(temp, "update.zip");
+            return temp;
+        }
 
+        private static async Task DownloadAsync(string url, string sha256, string target)
+        {
             using (var http = NewClient())
-            using (var response = await http.GetAsync(latest.url, HttpCompletionOption.ResponseHeadersRead))
+            using (var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
-                await using var file = File.Create(zip);
+                await using var file = File.Create(target);
                 await response.Content.CopyToAsync(file);
             }
 
-            if (!string.IsNullOrEmpty(latest.sha256))
+            if (!string.IsNullOrEmpty(sha256))
             {
-                await using var file = File.OpenRead(zip);
+                await using var file = File.OpenRead(target);
                 var hash = Convert.ToHexString(await SHA256.HashDataAsync(file));
-                if (!hash.Equals(latest.sha256, StringComparison.OrdinalIgnoreCase))
+                if (!hash.Equals(sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The download is damaged (checksum mismatch).");
             }
+        }
+
+        /// <summary>
+        ///     Runs the newer MSI (it replaces this version: MajorUpgrade), then starts the app again
+        /// </summary>
+        private static async Task InstallMsiAsync(LatestInfo latest)
+        {
+            var temp = NewTempDir();
+            var msi = Path.Combine(temp, "ShellIconOverlayIdentifierSorter.msi");
+            await DownloadAsync(latest.msi, latest.msi_sha256, msi);
+
+            var exe = Environment.ProcessPath ?? Path.Combine(AppDir, "ShellIconOverlayIdentifierSorter.exe");
+            // cmd waits for msiexec, then starts the new version; this process exits so its files can be replaced
+            var psi = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = $"/c msiexec /i \"{msi}\" /passive /norestart & start \"\" \"{exe}\""
+            };
+            Process.Start(psi);
+            Application.Current.Shutdown();
+        }
+
+        private static async Task InstallAsync(LatestInfo latest)
+        {
+            var temp = NewTempDir();
+            var zip = Path.Combine(temp, "update.zip");
+            await DownloadAsync(latest.url, latest.sha256, zip);
 
             var extracted = Path.Combine(temp, "files");
             ZipFile.ExtractToDirectory(zip, extracted);

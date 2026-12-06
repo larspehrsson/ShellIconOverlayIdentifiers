@@ -1,0 +1,22 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    The MSI installer. It packs the output of `dotnet publish` of the app, so publish first:
+
+      dotnet publish ShellIconOverlayIdentifierSorter.csproj -c Release -o publish -p:Version=2.0.0
+      dotnet build installer/Installer.wixproj -c Release -p:Version=2.0.0
+
+    CI (.github/workflows/build.yml) does the same with the build's version.
+    WiX 5 on purpose: it's MS-RL. WiX 6 and later need the Open Source Maintenance Fee EULA accepted.
+  -->
+
+  <PropertyGroup>
+    <OutputName>ShellIconOverlayIdentifierSorter</OutputName>
+    <Platform>x64</Platform>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Version Condition="'$(Version)' == ''">2.0.0</Version>
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\publish\</PublishDir>
+    <DefineConstants>Version=$(Version);PublishDir=$(PublishDir)</DefineConstants>
+  </PropertyGroup>
+
+</Project>

@@ -38,6 +38,10 @@
                 <DataTrigger Binding="{Binding active}" Value="True">
                     <Setter Property="Background" Value="LightBlue" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding orphan}" Value="True">
+                    <Setter Property="Foreground" Value="Firebrick" />
+                    <Setter Property="ToolTip" Value="The DLL for this overlay is missing: it does nothing but take a slot" />
+                </DataTrigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
@@ -46,18 +50,24 @@
 
         <ListView Margin="10,10,10,47"
                   Name="listView"
+                  SelectionMode="Extended"
+                  KeyDown="ListView_KeyDown"
                   ItemContainerStyle="{StaticResource ItemContStyle}">
+            <ListView.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="Delete selected" Name="deleteMenuItem" Click="DeleteSelected_Click" />
+                </ContextMenu>
+            </ListView.ContextMenu>
 
             <ListView.View>
 
                 <GridView>
                     <GridViewColumn DisplayMemberBinding="{Binding nr}" Header="Nr" />
-                    <GridViewColumn Header="Image" Width="30">
+                    <GridViewColumn Header="Image" Width="40">
                         <GridViewColumn.CellTemplate>
                             <DataTemplate>
-                                <!--<Grid>-->
-                                <Image Source="{Binding icon}" Height="20" />
-                                <!--</Grid>-->
+                                <Image Source="{Binding icon}" Width="24" Height="24" Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
                             </DataTemplate>
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
@@ -66,26 +76,38 @@
                 </GridView>
             </ListView.View>
         </ListView>
-        <Button Content="Save"
-                VerticalAlignment="Bottom"
-                HorizontalAlignment="Right"
-                Name="saveButton"
-                Margin="0,0,10,10"
-                Width="75"
-                Height="20"
-                Click="SaveOnClick" />
+
         <Button Content="Check for updates"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Left"
                 Margin="10,0,0,10"
-                Width="120"
+                Padding="8,2"
                 Click="CheckForUpdates_Click" />
-        <Button Content="Delete duplicates"
-                Name="deleteDuplicatesButton"
-                VerticalAlignment="Bottom"
-                HorizontalAlignment="Right"
-                Margin="0,0,104,10"
-                Width="109"
-                Click="DeleteDuplicates_Click" />
+        <StackPanel Orientation="Horizontal"
+                    VerticalAlignment="Bottom"
+                    HorizontalAlignment="Right"
+                    Margin="0,0,10,10">
+            <StackPanel.Resources>
+                <Style TargetType="Button">
+                    <Setter Property="Margin" Value="8,0,0,0" />
+                    <Setter Property="Padding" Value="8,2" />
+                    <Setter Property="MinWidth" Value="75" />
+                </Style>
+            </StackPanel.Resources>
+            <Button Content="Delete selected"
+                    Name="deleteSelectedButton"
+                    ToolTip="Delete the selected overlays from the registry (Del)"
+                    Click="DeleteSelected_Click" />
+            <Button Content="Delete orphans"
+                    Name="deleteOrphansButton"
+                    ToolTip="Delete every overlay whose DLL is missing or not registered"
+                    Click="DeleteOrphans_Click" />
+            <Button Content="Delete duplicates"
+                    Name="deleteDuplicatesButton"
+                    Click="DeleteDuplicates_Click" />
+            <Button Content="Save"
+                    Name="saveButton"
+                    Click="SaveOnClick" />
+        </StackPanel>
     </Grid>
 </Window>

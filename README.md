@@ -10,11 +10,18 @@ This tools gives an easy access to reorder the entries by drag and drop.
 
 ## Download
 
-Get the zip from the [latest release](../../releases/tag/latest), unzip it anywhere and run `ShellIconOverlayIdentifierSorter.exe` as administrator. It's a single self-contained exe (no .NET install needed) and checks for updates itself when it starts.
+From the [latest release](../../releases/tag/latest):
+
+- the **.msi** installs it in Program Files with a Start menu shortcut, or
+- the **.zip** needs no install: unzip it anywhere and run `ShellIconOverlayIdentifierSorter.exe`.
+
+It's a single self-contained exe (no .NET install needed) and checks for updates itself when it starts.
+
+Besides sorting, it can delete selected overlays, *orphans* (entries whose DLL is missing or not registered, shown in red) and duplicates. Every delete saves a `.reg` backup in `%LOCALAPPDATA%\ShellIconOverlayIdentifierSorter\Backups` first; double-click it to restore.
 
 ## Building
 
-Requires the .NET 10 SDK on Windows: `dotnet build`, or open the solution in Visual Studio 2022/2026. Every push to master is built by GitHub Actions (`.github/workflows/build.yml`) and published to the latest release, which is what the app updates to. Local builds don't update themselves.
+Requires the .NET 10 SDK on Windows: `dotnet build`, or open the solution in Visual Studio 2022/2026. The installer is a WiX project in `installer/`; see the comment at the top of `installer/Installer.wixproj` for how to build it. Every push to master is built by GitHub Actions (`.github/workflows/build.yml`) and published to the latest release, which is what the app updates to. Local builds don't update themselves.
 
 ![](SellIconOverlayIdentifiers.png)
 

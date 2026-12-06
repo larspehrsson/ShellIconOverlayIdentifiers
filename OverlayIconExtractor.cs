@@ -46,7 +46,7 @@ namespace ShellIconOverlayIdentifierSorter
         /// <summary>
         ///     The overlay icon of the handler with this CLSID, or null if it can't be had.
         /// </summary>
-        public static ImageSource Get(string clsid, int size = 32)
+        public static ImageSource Get(string clsid, int size = 48)
         {
             if (string.IsNullOrWhiteSpace(clsid) || !Guid.TryParse(clsid, out var guid)) return null;
 
@@ -88,13 +88,39 @@ namespace ShellIconOverlayIdentifierSorter
             {
                 var source = Imaging.CreateBitmapSourceFromHIcon(icons[0], Int32Rect.Empty,
                     BitmapSizeOptions.FromEmptyOptions());
-                source.Freeze();
-                return source;
+                var cropped = CropTransparent(source);
+                cropped.Freeze();
+                return cropped;
             }
             finally
             {
                 DestroyIcon(icons[0]);
             }
+        }
+
+        /// <summary>
+        ///     Overlay icons are full-size icons with the badge in a corner: cut away the transparent rest
+        /// </summary>
+        private static BitmapSource CropTransparent(BitmapSource source)
+        {
+            var bmp = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+            int w = bmp.PixelWidth, h = bmp.PixelHeight, stride = w * 4;
+            var pixels = new byte[stride * h];
+            bmp.CopyPixels(pixels, stride, 0);
+
+            int left = w, top = h, right = -1, bottom = -1;
+            for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                if (pixels[y * stride + x * 4 + 3] == 0) continue; // alpha
+                left = Math.Min(left, x);
+                right = Math.Max(right, x);
+                top = Math.Min(top, y);
+                bottom = Math.Max(bottom, y);
+            }
+
+            if (right < 0) return source;
+            return new CroppedBitmap(bmp, new Int32Rect(left, top, right - left + 1, bottom - top + 1));
         }
     }
 }
