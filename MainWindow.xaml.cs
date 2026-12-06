@@ -85,8 +85,11 @@ namespace ShellIconOverlayIdentifierSorter
     /// </summary>
     public partial class MainWindow : Window
     {
-        private const string rootKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
-        private const string rootKey2 = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
+        private const string rootKey =
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
+
+        private const string rootKey2 =
+            @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
 
         private readonly ListViewDragDropManager<overlay> _dragMgr;
         private readonly List<icon> _iconList = new List<icon>();
@@ -138,11 +141,11 @@ namespace ShellIconOverlayIdentifierSorter
         {
             _overlayList.Clear();
             var nr = 0;
-            var key = Registry.LocalMachine.OpenSubKey(rootKey);
+            var key = Registry.LocalMachine.OpenSubKey(rootKey2);
             foreach (var v in key.GetSubKeyNames())
             {
                 nr++;
-                var keyValue = (string)Registry.LocalMachine.OpenSubKey($"{rootKey}\\{v}").GetValue(null);
+                var keyValue = (string) Registry.LocalMachine.OpenSubKey($"{rootKey2}\\{v}").GetValue(null);
 
                 // Try to find the DLL file providing the icon
                 var inprocValue = "";
@@ -150,7 +153,7 @@ namespace ShellIconOverlayIdentifierSorter
                 {
                     var clsid = @"CLSID\" + keyValue + @"\InProcServer32";
                     var inproc = Registry.ClassesRoot.OpenSubKey(clsid);
-                    inprocValue = (string)inproc?.GetValue(null);
+                    inprocValue = (string) inproc?.GetValue(null);
                 }
                 catch
                 {
@@ -357,14 +360,13 @@ namespace ShellIconOverlayIdentifierSorter
             {
                 var newKeyName = "".PadLeft(indent - f.indent, ' ') + f.name;
 
-                var subKeyName = Registry.LocalMachine.OpenSubKey(rootKey).GetSubKeyNames()
-                    .FirstOrDefault(c => c.Trim() == f.name);
+                var subKeyName = Registry.LocalMachine.OpenSubKey(rootKey).GetSubKeyNames().FirstOrDefault(c => c.Trim() == f.name);
                 if (subKeyName == null) continue;
 
                 var oldSubKeyName = Registry.LocalMachine.OpenSubKey(rootKey + "\\" + subKeyName);
                 if (newKeyName == subKeyName) continue;
 
-                var keyValue = (string)oldSubKeyName.GetValue(null);
+                var keyValue = (string) oldSubKeyName.GetValue(null);
 
                 Registry.LocalMachine.CreateSubKey(rootKey + "\\" + newKeyName).SetValue(null, keyValue);
 
@@ -404,9 +406,7 @@ namespace ShellIconOverlayIdentifierSorter
 
             var key = Registry.LocalMachine.OpenSubKey(rootKey);
             foreach (var v in key.GetSubKeyNames())
-            {
                 if (seenList.Any(c => c == v.Trim()))
-                {
                     try
                     {
                         Registry.LocalMachine.DeleteSubKey(rootKey + "\\" + v);
@@ -414,19 +414,13 @@ namespace ShellIconOverlayIdentifierSorter
                     catch
                     {
                     }
-                }
                 else
-                {
                     seenList.Add(v.Trim());
-                }
-            }
 
             seenList.Clear();
             var key2 = Registry.LocalMachine.OpenSubKey(rootKey2);
             foreach (var v in key2.GetSubKeyNames())
-            {
                 if (seenList.Any(c => c == v.Trim()))
-                {
                     try
                     {
                         Registry.LocalMachine.DeleteSubKey(rootKey2 + "\\" + v);
@@ -434,12 +428,8 @@ namespace ShellIconOverlayIdentifierSorter
                     catch
                     {
                     }
-                }
                 else
-                {
                     seenList.Add(v.Trim());
-                }
-            }
 
             RefreshList();
         }
@@ -448,7 +438,7 @@ namespace ShellIconOverlayIdentifierSorter
     public static class ExensionMethods
     {
         /// <summary>
-        /// https://stackoverflow.com/questions/6484357/converting-bitmapimage-to-bitmap-and-vice-versa from LawMan
+        ///     https://stackoverflow.com/questions/6484357/converting-bitmapimage-to-bitmap-and-vice-versa from LawMan
         /// </summary>
         public static BitmapImage ToBitmapImage(this Bitmap bitmap)
         {
