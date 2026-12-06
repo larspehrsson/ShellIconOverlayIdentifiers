@@ -19,10 +19,6 @@ It's a single self-contained exe (no .NET install needed) and checks for updates
 
 Besides sorting, it can delete selected overlays, *orphans* (entries whose DLL is missing or not registered, shown in red) and duplicates. Every delete saves a `.reg` backup in `%LOCALAPPDATA%\ShellIconOverlayIdentifierSorter\Backups` first; double-click it to restore.
 
-## Building
-
-Requires the .NET 10 SDK on Windows: `dotnet build`, or open the solution in Visual Studio 2022/2026. The installer is a WiX project in `installer/`; see the comment at the top of `installer/Installer.wixproj` for how to build it. Every push to master is built by GitHub Actions (`.github/workflows/build.yml`) and published to the latest release, which is what the app updates to. Local builds don't update themselves.
-
 ![](SellIconOverlayIdentifiers.png)
 
 Resulting registry. Items are added with a number of spaces to make sure that they are sorted properly.
@@ -33,6 +29,12 @@ Icons are read from each overlay handler itself (the same way Explorer asks for 
 Some registry entries might be write protected, so they will be skipped. You can't rename a registry key, so the only way to do reorder them, is to create a new and copy the content to the new registry key and then deleting the old.
 
 ![](rearrange.gif)
+
+## Development
+
+Building, the installer, releases and updates are described in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## Credits
 
 Drag and drop code by Josh Smith
 https://www.codeproject.com/Articles/17266/Drag-and-Drop-Items-in-a-WPF-ListView
