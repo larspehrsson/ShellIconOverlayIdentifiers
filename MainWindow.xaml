@@ -74,6 +74,12 @@
                 Width="75"
                 Height="20"
                 Click="SaveOnClick" />
+        <Button Content="Check for updates"
+                VerticalAlignment="Bottom"
+                HorizontalAlignment="Left"
+                Margin="10,0,0,10"
+                Width="120"
+                Click="CheckForUpdates_Click" />
         <Button Content="Delete duplicates"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Right"

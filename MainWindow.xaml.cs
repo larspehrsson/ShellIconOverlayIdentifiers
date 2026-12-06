@@ -45,7 +45,7 @@ namespace ShellIconOverlayIdentifierSorter
         /// <summary>
         ///     The icon
         /// </summary>
-        public BitmapImage icon { get; set; }
+        public System.Windows.Media.ImageSource icon { get; set; }
 
         /// <summary>
         ///     The path to the dll that contains the icon (just for show)
@@ -116,6 +116,15 @@ namespace ShellIconOverlayIdentifierSorter
                 DragAdornerOpacity = 0.5
             };
             _dragMgr.ProcessDrop += dragMgr_ProcessDrop;
+
+            Title += " " + Updater.CurrentVersion.ToString(3);
+            Updater.CleanUp();
+            Loaded += async (_, _) => await Updater.CheckAsync(this);
+        }
+
+        private async void CheckForUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            await Updater.CheckAsync(this, false);
         }
 
         /// <summary>
@@ -164,7 +173,10 @@ namespace ShellIconOverlayIdentifierSorter
                 {
                     nr = nr,
                     name = v.Trim(),
-                    icon = _iconList.FirstOrDefault(c => c.name.Trim() == v.Trim())?.image,
+                    // Ask the handler for the icon it actually draws; a file in the icons folder is only a
+                    // fallback for handlers that don't say (e.g. TortoiseOverlays' unused slots)
+                    icon = OverlayIconExtractor.Get(keyValue)
+                           ?? _iconList.FirstOrDefault(c => c.name.Trim() == v.Trim())?.image,
                     dll = inprocValue
                 };
 
@@ -178,7 +190,7 @@ namespace ShellIconOverlayIdentifierSorter
         private void GetIconFiles()
         {
             _iconList.Clear();
-            var files = Directory.GetFiles(".", "*", SearchOption.AllDirectories);
+            var files = Directory.GetFiles(AppContext.BaseDirectory, "*", SearchOption.AllDirectories);
             foreach (var file in files)
                 try
                 {

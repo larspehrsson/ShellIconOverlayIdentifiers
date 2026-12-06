@@ -1,0 +1,128 @@
+name: build
+
+# Builds the app on every push and pull request. A push to master also publishes it to the
+# "latest" release, which is what installed copies update to (Updater.cs reads latest.json there).
+#
+# Every action is pinned to a commit (its tag in a comment), so nothing changes under a moved tag.
+# To update one, look up the tag's commit (gh api repos/OWNER/REPO/commits/TAG -q .sha).
+
+on:
+  push:
+    branches: [master]
+    # Documentation and screenshots alone don't make a new build.
+    paths-ignore: ["**.md", "*.png", "*.gif", LICENSE]
+  pull_request:
+    paths-ignore: ["**.md", "*.png", "*.gif", LICENSE]
+  workflow_dispatch:
+
+# major.minor of the published versions; the patch is the run number, which only goes up, so an
+# installed copy always takes a newer build as an update.
+env:
+  VERSION_PREFIX: "2.0"
+  ZIP_PREFIX: ShellIconOverlayIdentifierSorter
+
+# One run at a time per branch: a newer push waits, so the "latest" release never mixes two builds.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set version
+        run: |
+          v="$VERSION_PREFIX.$GITHUB_RUN_NUMBER"
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+          echo "ZIP_NAME=$ZIP_PREFIX-$v-win-x64.zip" >> "$GITHUB_ENV"
+          # Only builds published to the latest release update themselves: pull requests and
+          # branches don't, and so never replace a copy with something unreleased.
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/master" ]; then
+            echo "UPDATE_URL=https://github.com/$GITHUB_REPOSITORY/releases/download/latest/latest.json" >> "$GITHUB_ENV"
+          fi
+          echo "Building version $v"
+
+      # A self-contained single exe (no .NET install needed), plus the fallback icons beside it.
+      - name: Publish
+        run: |
+          dotnet publish ShellIconOverlayIdentifierSorter.csproj -c Release -o publish \
+            -p:Version="$APP_VERSION" -p:UpdateUrl="$UPDATE_URL"
+          rm -f publish/*.pdb
+          ls -R publish
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/* -DestinationPath $env:ZIP_NAME
+          $hash = (Get-FileHash $env:ZIP_NAME -Algorithm SHA256).Hash
+          "ZIP_SHA256=$hash" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        # The release below is what's for downloading: don't let this service stop it.
+        continue-on-error: true
+        with:
+          name: ${{ env.ZIP_PREFIX }}-${{ env.APP_VERSION }}
+          path: publish/
+
+      # The "latest" release: the zip (named by version) and latest.json, which the app reads to
+      # update itself. The zip goes up first and latest.json after, so latest.json never names a
+      # file that isn't there yet; the zips of earlier builds are removed last.
+      - name: Publish to the latest release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/latest"
+          gh release view latest >/dev/null 2>&1 \
+            || gh release create latest --latest --target "$GITHUB_SHA" --title "Latest build" --notes "Creating…"
+
+          gh release upload latest "$ZIP_NAME" --clobber
+
+          cat > latest.json <<EOF
+          {
+            "version": "$APP_VERSION",
+            "commit": "${GITHUB_SHA:0:7}",
+            "url": "$base/$ZIP_NAME",
+            "sha256": "$ZIP_SHA256"
+          }
+          EOF
+          cat latest.json
+          gh release upload latest latest.json --clobber
+
+          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
+            case "$a" in
+              "$ZIP_NAME" | latest.json) ;;
+              *.zip) gh release delete-asset latest "$a" --yes ;;
+            esac
+          done
+
+          # What changed since the build before (the tag still points at it), for the notes.
+          prev=$(git rev-parse -q --verify 'refs/tags/latest^{commit}' || true)
+          {
+            echo "Version $APP_VERSION, built from ${GITHUB_SHA:0:7}."
+            echo
+            echo "Download **$ZIP_NAME**, unzip it anywhere and run \`ShellIconOverlayIdentifierSorter.exe\` as administrator."
+            echo "It checks for updates itself when it starts. Not code-signed, so SmartScreen may ask once."
+            if [ -n "$prev" ] && [ "$prev" != "$GITHUB_SHA" ]; then
+              echo
+              echo "### Changes"
+              git log --format='- %s (%h)' "$prev..$GITHUB_SHA"
+            fi
+          } > notes.md
+
+          git push --force origin "$GITHUB_SHA:refs/tags/latest"
+          gh release edit latest --prerelease=false --latest \
+            --title "Latest build ($APP_VERSION, $(LC_ALL=C date -u '+%b %-d, %Y'))" --notes-file notes.md

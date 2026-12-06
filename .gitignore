@@ -252,3 +252,6 @@ publish/publish.htm
 /download.jpg
 /eboks.png
 /eboksdownloader.png
+
+# dotnet publish output
+publish/
