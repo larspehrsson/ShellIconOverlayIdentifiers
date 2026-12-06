@@ -14,6 +14,8 @@
     <!-- The old lower-case class names (overlay, icon) -->
     <NoWarn>$(NoWarn);CS8981</NoWarn>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Drawn by tools/MakeIcon.cs -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
 
     <!-- Version: CI sets it to 2.0.<run number> (.github/workflows/build.yml); local builds are 2.0.0 -->
     <Version>2.0.0</Version>
@@ -33,6 +35,12 @@
 
   <ItemGroup Condition="'$(UpdateUrl)' != ''">
     <AssemblyMetadata Include="UpdateUrl" Value="$(UpdateUrl)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- tools/ holds stand-alone scripts, run on their own (see each file), not part of the app -->
+    <Compile Remove="tools\**" />
+    <None Remove="tools\**" />
   </ItemGroup>
 
   <ItemGroup>

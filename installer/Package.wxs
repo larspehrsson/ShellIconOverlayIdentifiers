@@ -10,6 +10,9 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- The icon in Settings > Apps > Installed apps -->
+    <Icon Id="AppIcon" SourceFile="$(sys.SOURCEFILEDIR)..\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/larspehrsson/ShellIconOverlayIdentifiers" />
     <Property Id="ARPNOMODIFY" Value="1" />
 

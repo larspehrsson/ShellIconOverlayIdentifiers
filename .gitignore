@@ -255,3 +255,6 @@ publish/publish.htm
 
 # dotnet publish output
 publish/
+
+# tools/MakeIcon.cs preview
+app-preview.png
