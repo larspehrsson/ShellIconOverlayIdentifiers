@@ -38,9 +38,14 @@ namespace ShellIconOverlayIdentifierSorter
         }
 
         /// <summary>
-        ///     Keyname. This need to match the filename if you want an icon
+        ///     Keyname without the leading spaces. A fallback icon file must have this name.
         /// </summary>
         public string name { get; set; }
+
+        /// <summary>
+        ///     The registry key's actual name, leading spaces included
+        /// </summary>
+        public string keyName { get; set; }
 
         /// <summary>
         ///     The icon
@@ -85,11 +90,14 @@ namespace ShellIconOverlayIdentifierSorter
     /// </summary>
     public partial class MainWindow : Window
     {
+        // The 64-bit key is the one Explorer uses (and that the list shows); 32-bit programs use the WOW6432Node one
         private const string rootKey =
             @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
 
         private const string rootKey2 =
             @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
+
+        private static readonly string[] ImageExtensions = { ".png", ".ico", ".bmp", ".gif", ".jpg", ".jpeg" };
 
         private readonly ListViewDragDropManager<overlay> _dragMgr;
         private readonly List<icon> _iconList = new List<icon>();
@@ -105,6 +113,7 @@ namespace ShellIconOverlayIdentifierSorter
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
                 saveButton.IsEnabled = false;
+                deleteDuplicatesButton.IsEnabled = false;
             }
 
             RefreshList();
@@ -144,40 +153,45 @@ namespace ShellIconOverlayIdentifierSorter
 
         /// <summary>
         ///     Get all the registry keys from
-        ///     HKLM\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ShellIconOverlayIdentifiers
+        ///     HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers
         /// </summary>
         private void GetRegistryKeys()
         {
             _overlayList.Clear();
             var nr = 0;
-            var key = Registry.LocalMachine.OpenSubKey(rootKey2);
+            using var key = Registry.LocalMachine.OpenSubKey(rootKey);
+            if (key == null) return;
+
             foreach (var v in key.GetSubKeyNames())
             {
                 nr++;
-                var keyValue = (string) Registry.LocalMachine.OpenSubKey($"{rootKey2}\\{v}").GetValue(null);
+                string keyValue;
+                using (var sub = key.OpenSubKey(v))
+                    keyValue = sub?.GetValue(null) as string;
 
                 // Try to find the DLL file providing the icon
-                var inprocValue = "";
-                try
-                {
-                    var clsid = @"CLSID\" + keyValue + @"\InProcServer32";
-                    var inproc = Registry.ClassesRoot.OpenSubKey(clsid);
-                    inprocValue = (string) inproc?.GetValue(null);
-                }
-                catch
-                {
-                    // ignored
-                }
+                string inprocValue = null;
+                if (!string.IsNullOrEmpty(keyValue))
+                    try
+                    {
+                        using var inproc = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + keyValue + @"\InProcServer32");
+                        inprocValue = inproc?.GetValue(null) as string;
+                    }
+                    catch
+                    {
+                        // ignored
+                    }
 
                 var overlay = new overlay
                 {
                     nr = nr,
                     name = v.Trim(),
+                    keyName = v,
                     // Ask the handler for the icon it actually draws; a file in the icons folder is only a
                     // fallback for handlers that don't say (e.g. TortoiseOverlays' unused slots)
                     icon = OverlayIconExtractor.Get(keyValue)
-                           ?? _iconList.FirstOrDefault(c => c.name.Trim() == v.Trim())?.image,
-                    dll = inprocValue
+                           ?? _iconList.FirstOrDefault(c => string.Equals(c.name, v.Trim(), StringComparison.OrdinalIgnoreCase))?.image,
+                    dll = inprocValue ?? ""
                 };
 
                 _overlayList.Add(overlay);
@@ -190,117 +204,47 @@ namespace ShellIconOverlayIdentifierSorter
         private void GetIconFiles()
         {
             _iconList.Clear();
-            var files = Directory.GetFiles(AppContext.BaseDirectory, "*", SearchOption.AllDirectories);
+            var files = Directory.GetFiles(AppContext.BaseDirectory, "*", SearchOption.AllDirectories)
+                .Where(f => ImageExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
             foreach (var file in files)
                 try
                 {
-                    var bitmap = new Bitmap(file);
-                    var trimimage = Crop(bitmap);
-                    //trimimage.Save(file + ".new." + Path.GetExtension(file));
-                    var bitmapimage = trimimage.ToBitmapImage();
-
-                    var icon = new icon
+                    using var bitmap = new Bitmap(file);
+                    using var trimmed = Crop(bitmap);
+                    _iconList.Add(new icon
                     {
-                        name = Path.GetFileNameWithoutExtension(file),
-                        image = bitmapimage // new BitmapImage(new Uri(Path.GetFullPath(file)))
-                    };
-                    _iconList.Add(icon);
+                        name = Path.GetFileNameWithoutExtension(file).Trim(),
+                        image = trimmed.ToBitmapImage()
+                    });
                 }
                 catch
                 {
-                    // ignored
+                    // not an image we can read
                 }
         }
 
         /// <summary>
-        ///     https://gist.github.com/MarathonDrew/e573961a40d1034c591cc35451b017a0
+        ///     Cuts away the transparent or white border around a picture
         /// </summary>
-        /// <param name="bmp"></param>
-        /// <returns></returns>
         private static Bitmap Crop(Bitmap bmp)
         {
-            var w = bmp.Width;
-            var h = bmp.Height;
+            static bool IsBackground(Color c) => c.A == 0 || c.ToArgb() == Color.White.ToArgb();
 
-            Func<int, bool> allWhiteRow = row =>
+            int left = bmp.Width, top = bmp.Height, right = -1, bottom = -1;
+            for (var y = 0; y < bmp.Height; y++)
+            for (var x = 0; x < bmp.Width; x++)
             {
-                for (var i = 0; i < w; ++i)
-                    if (bmp.GetPixel(i, row).ToArgb() != 255 && bmp.GetPixel(i, row).ToArgb() != 0)
-                        //System.Diagnostics.Debug.WriteLine($"{i},{row} = {bmp.GetPixel(i, row).ToArgb()}");
-                        return false;
-
-                return true;
-            };
-
-            Func<int, bool> allWhiteColumn = col =>
-            {
-                for (var i = 0; i < h; ++i)
-                    if (bmp.GetPixel(col, i).ToArgb() != 255 && bmp.GetPixel(col, i).ToArgb() != 0)
-                        //System.Diagnostics.Debug.WriteLine($"{col},{i} = {bmp.GetPixel(col, i).ToArgb()}");
-                        return false;
-
-                return true;
-            };
-
-            var topmost = 0;
-            for (var row = 0; row < h; ++row)
-                if (allWhiteRow(row))
-                    topmost = row;
-                else break;
-
-            var bottommost = 0;
-            for (var row = h - 1; row >= 0; --row)
-                if (allWhiteRow(row))
-                    bottommost = row;
-                else break;
-
-            int leftmost = 0, rightmost = 0;
-            for (var col = 0; col < w; ++col)
-                if (allWhiteColumn(col))
-                    leftmost = col;
-                else
-                    break;
-
-            for (var col = w - 1; col >= 0; --col)
-                if (allWhiteColumn(col))
-                    rightmost = col;
-                else
-                    break;
-
-            if (rightmost == 0) rightmost = w; // As reached left
-            if (bottommost == 0) bottommost = h; // As reached top.
-
-            var croppedWidth = rightmost - leftmost;
-            var croppedHeight = bottommost - topmost;
-
-            if (croppedWidth == 0) // No border on left or right
-            {
-                leftmost = 0;
-                croppedWidth = w;
+                if (IsBackground(bmp.GetPixel(x, y))) continue;
+                left = Math.Min(left, x);
+                right = Math.Max(right, x);
+                top = Math.Min(top, y);
+                bottom = Math.Max(bottom, y);
             }
 
-            if (croppedHeight == 0) // No border on top or bottom
-            {
-                topmost = 0;
-                croppedHeight = h;
-            }
+            // Nothing but background: keep the picture as it is
+            if (right < 0) return new Bitmap(bmp);
 
-            try
-            {
-                var croppedBitmap = new Bitmap(bmp);
-                croppedBitmap = croppedBitmap.Clone(
-                    new RectangleF(leftmost, topmost, croppedWidth, croppedHeight),
-                    PixelFormat.DontCare);
-                return croppedBitmap;
-            }
-            catch (Exception ex)
-            {
-                throw new Exception(
-                    string.Format(
-                        "Values are topmost={0} btm={1} left={2} right={3} croppedWidth={4} croppedHeight={5}", topmost,
-                        bottommost, leftmost, rightmost, croppedWidth, croppedHeight),
-                    ex);
-            }
+            return bmp.Clone(new Rectangle(left, top, right - left + 1, bottom - top + 1), bmp.PixelFormat);
         }
 
         /// <summary>
@@ -349,101 +293,172 @@ namespace ShellIconOverlayIdentifierSorter
         }
 
         /// <summary>
-        ///     Saves the changes
+        ///     Saves the order in the list to the registry, by renaming the keys with leading spaces
         /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
         private void SaveOnClick(object sender, RoutedEventArgs e)
         {
-            // Calculate how many spaces that needs to be added to keep the requested sort order
-            var indent = 0;
-            for (var index = 0; index < _overlayList.Count - 1; index++)
+            if (_overlayList.Count == 0) return;
+
+            if (HasDuplicates(rootKey) || HasDuplicates(rootKey2))
             {
-                _overlayList[index].indent = indent;
-                // if the next entry is less than the current, increase the index
-                if (string.CompareOrdinal(_overlayList[index].name, _overlayList[index + 1].name) >= 0)
-                    indent++;
+                MessageBox.Show(this,
+                    "Some entries are in the registry more than once. Click \"Delete duplicates\" first, then sort and save.",
+                    "Duplicates", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
 
-            _overlayList[_overlayList.Count - 1].indent = indent;
+            var order = _overlayList.Select(o => o.name).ToList();
+            var failed = new List<string>();
+            failed.AddRange(ApplyOrder(rootKey, order));
+            failed.AddRange(ApplyOrder(rootKey2, order).Select(n => n + " (WOW6432Node)"));
 
-            // Update the registry
-            foreach (var f in _overlayList)
-            {
-                var newKeyName = "".PadLeft(indent - f.indent, ' ') + f.name;
+            RefreshList();
 
-                var subKeyName = Registry.LocalMachine.OpenSubKey(rootKey).GetSubKeyNames().FirstOrDefault(c => c.Trim() == f.name);
-                if (subKeyName == null) continue;
-
-                var oldSubKeyName = Registry.LocalMachine.OpenSubKey(rootKey + "\\" + subKeyName);
-                if (newKeyName == subKeyName) continue;
-
-                var keyValue = (string) oldSubKeyName.GetValue(null);
-
-                Registry.LocalMachine.CreateSubKey(rootKey + "\\" + newKeyName).SetValue(null, keyValue);
-
-                try
-                {
-                    Registry.LocalMachine.DeleteSubKey(rootKey + "\\" + subKeyName);
-                }
-                catch (Exception)
-                {
-                    Registry.LocalMachine.DeleteSubKey(rootKey + "\\" + newKeyName);
-                }
-            }
+            if (failed.Count > 0)
+                MessageBox.Show(this,
+                    "These entries couldn't be changed (probably write protected) and were skipped:\n\n" +
+                    string.Join("\n", failed),
+                    "Some entries skipped", MessageBoxButton.OK, MessageBoxImage.Warning);
 
             RestartExplorer();
         }
 
-        private static void RestartExplorer()
+        /// <summary>
+        ///     Renames the keys under <paramref name="root" /> so that the registry lists them in the given order.
+        ///     Returns the names it couldn't change.
+        /// </summary>
+        private static List<string> ApplyOrder(string root, IList<string> order)
         {
-            var answer = MessageBox.Show(
+            var failed = new List<string>();
+            using var key = Registry.LocalMachine.OpenSubKey(root, true);
+            if (key == null) return failed;
+
+            var existing = key.GetSubKeyNames().ToDictionary(n => n.Trim(), StringComparer.OrdinalIgnoreCase);
+            var names = order.Where(existing.ContainsKey).ToList();
+            if (names.Count == 0) return failed;
+
+            // The registry lists keys sorted case-insensitively, and a space sorts before any letter.
+            // Every time the next name would sort before the current one, it needs one space less than the current.
+            var indent = new int[names.Count];
+            for (var i = 1; i < names.Count; i++)
+                indent[i] = indent[i - 1] +
+                            (string.Compare(names[i - 1], names[i], StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0);
+            var max = indent[names.Count - 1];
+
+            for (var i = 0; i < names.Count; i++)
+            {
+                var oldName = existing[names[i]];
+                var newName = new string(' ', max - indent[i]) + names[i];
+                if (newName == oldName) continue;
+
+                try
+                {
+                    // A registry key can't be renamed: copy it to the new name, then delete the old one
+                    using (var source = key.OpenSubKey(oldName))
+                    using (var target = key.CreateSubKey(newName))
+                        CopyKey(source, target);
+                    try
+                    {
+                        key.DeleteSubKeyTree(oldName);
+                    }
+                    catch
+                    {
+                        key.DeleteSubKeyTree(newName, false);
+                        throw;
+                    }
+                }
+                catch
+                {
+                    failed.Add(names[i]);
+                }
+            }
+
+            return failed;
+        }
+
+        private static void CopyKey(RegistryKey source, RegistryKey target)
+        {
+            foreach (var value in source.GetValueNames())
+                target.SetValue(value, source.GetValue(value, null, RegistryValueOptions.DoNotExpandEnvironmentNames),
+                    source.GetValueKind(value));
+
+            foreach (var name in source.GetSubKeyNames())
+            {
+                using var s = source.OpenSubKey(name);
+                using var t = target.CreateSubKey(name);
+                CopyKey(s, t);
+            }
+        }
+
+        private static bool HasDuplicates(string root)
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(root);
+            if (key == null) return false;
+            var names = key.GetSubKeyNames().Select(n => n.Trim()).ToList();
+            return names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count;
+        }
+
+        private void RestartExplorer()
+        {
+            var answer = MessageBox.Show(this,
                 "Would you like to restart explorer to make the changes come into effect?",
                 "Restart explorer",
-                MessageBoxButton.YesNoCancel,
+                MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
 
             if (answer != MessageBoxResult.Yes)
                 return;
 
-            var ps = Process.GetProcessesByName("explorer").ToList();
+            // Only this user's Explorer, not those of other users logged on to the same PC
+            var session = Process.GetCurrentProcess().SessionId;
+            foreach (var p in Process.GetProcessesByName("explorer").Where(p => p.SessionId == session))
+                try
+                {
+                    p.Kill();
+                    p.WaitForExit(5000);
+                }
+                catch
+                {
+                    // already gone
+                }
 
-            foreach (var p in ps)
-                p.Kill();
+            // Windows normally starts it again by itself; start it if it hasn't
+            System.Threading.Thread.Sleep(2000);
+            if (!Process.GetProcessesByName("explorer").Any(p => p.SessionId == session))
+                Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true });
         }
 
+        /// <summary>
+        ///     Deletes every key whose name (without leading spaces) is already there, keeping the one listed first
+        /// </summary>
         private void DeleteDuplicates_Click(object sender, RoutedEventArgs e)
         {
-            var seenList = new List<string>();
+            var failed = new List<string>();
+            foreach (var root in new[] { rootKey, rootKey2 })
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(root, true);
+                if (key == null) continue;
 
-            var key = Registry.LocalMachine.OpenSubKey(rootKey);
-            foreach (var v in key.GetSubKeyNames())
-                if (seenList.Any(c => c == v.Trim()))
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var v in key.GetSubKeyNames())
+                {
+                    if (seen.Add(v.Trim())) continue;
                     try
                     {
-                        Registry.LocalMachine.DeleteSubKey(rootKey + "\\" + v);
+                        key.DeleteSubKeyTree(v);
                     }
                     catch
                     {
+                        failed.Add(v.Trim() + (root == rootKey2 ? " (WOW6432Node)" : ""));
                     }
-                else
-                    seenList.Add(v.Trim());
-
-            seenList.Clear();
-            var key2 = Registry.LocalMachine.OpenSubKey(rootKey2);
-            foreach (var v in key2.GetSubKeyNames())
-                if (seenList.Any(c => c == v.Trim()))
-                    try
-                    {
-                        Registry.LocalMachine.DeleteSubKey(rootKey2 + "\\" + v);
-                    }
-                    catch
-                    {
-                    }
-                else
-                    seenList.Add(v.Trim());
+                }
+            }
 
             RefreshList();
+
+            if (failed.Count > 0)
+                MessageBox.Show(this, "These duplicates couldn't be deleted:\n\n" + string.Join("\n", failed),
+                    "Delete duplicates", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

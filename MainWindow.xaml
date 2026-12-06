@@ -81,6 +81,7 @@
                 Width="120"
                 Click="CheckForUpdates_Click" />
         <Button Content="Delete duplicates"
+                Name="deleteDuplicatesButton"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Right"
                 Margin="0,0,104,10"
